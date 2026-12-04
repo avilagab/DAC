@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cascada de textos</title>
+<style>
+:root{--ui:#e6f4f8;--panel:rgba(4,22,32,.82);color-scheme:dark}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--ui:#e6f4f8;--panel:rgba(4,22,32,.82)}}
+:root[data-theme="dark"]{--ui:#e6f4f8;--panel:rgba(4,22,32,.82)}
+html,body{height:100%;margin:0;background:#04202a;overflow:hidden;font-family:system-ui,sans-serif}
+canvas{display:block;width:100%;height:100%}
+#cap{position:fixed;left:0;right:0;top:calc(14px + env(safe-area-inset-top,0px));text-align:center;color:var(--ui);font:italic 18px Georgia,serif;opacity:.8;padding:0 16px;pointer-events:none;text-shadow:0 0 12px rgba(0,0,0,.5)}
+.bar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;gap:8px;padding:7px 10px;border-radius:999px;background:var(--panel);backdrop-filter:blur(8px);max-width:calc(100% - 20px);box-sizing:border-box}
+button,select{background:none;border:1px solid rgba(230,244,248,.45);color:var(--ui);border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer;font-family:inherit}
+select{max-width:46vw;background:rgba(4,22,32,.6)}
+button:hover{background:rgba(255,255,255,.12)}
+#panel{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top,0px));transform:translateX(-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 90px);overflow:auto;box-sizing:border-box;padding:14px;border-radius:16px;background:var(--panel);backdrop-filter:blur(10px);color:var(--ui);display:none}
+#panel.open{display:block}
+#panel p{margin:8px 0;font-size:12.5px;opacity:.8;line-height:1.4}
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tabs button{flex:1;padding:6px 0;border-width:2px}
+.tabs button.on{background:rgba(255,255,255,.18)}
+input,textarea{box-sizing:border-box;width:100%;border-radius:10px;border:1px solid rgba(230,244,248,.3);background:rgba(0,0,0,.3);color:var(--ui);padding:10px;font:15px/1.4 Georgia,serif}
+textarea{height:170px;resize:vertical}
+.row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="cap"></div>
+<div id="panel">
+  <div class="tabs" id="tabs"></div>
+  <input id="qname" placeholder="Escribe la pregunta…">
+  <p>Respuestas de personas distintas: separa a cada persona con una línea que contenga ---. Puedes pegar párrafos largos; solo caerán las frases y palabras importantes.</p>
+  <textarea id="txt" placeholder="Pega aquí las respuestas…"></textarea>
+  <div class="row"><button id="copyall">Copiar todo</button><button id="close">Cerrar</button><button id="apply">Aplicar</button></div>
+</div>
+<div class="bar"><button id="edit" hidden>Mis textos</button><select id="flow" aria-label="Flujo de agua"></select><button id="snd">🔇 Sonido</button><button id="pause">Pausa</button></div>
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const N=6,HUES=[200,160,260,320,45,10],NEUTRAL=205;
+const STOP=new Set('de la que el en y a los se del las un por con no una su para es al lo como más pero sus le ya o este sí porque esta entre cuando muy sin sobre también me hasta hay donde quien desde todo nos durante todos uno les ni contra otros ese eso ante ellos e esto antes algunos qué unos yo otro otras otra él tanto esa estos mucho quienes nada muchos cual poco ella estar estas algunas algo nosotros mi mis tú te ti tu tus ellas son fue ser está están han ha era eran sido tiene tienen cada así aunque solo sólo puede pueden hacer hace vez veces después ahora aquí allí siempre nunca todavía mismo misma cosas cosa'.split(' '));
+function extract(raw,maxP,maxW){
+  let cl=[];
+  raw.split(/\n+/).forEach(par=>{
+    par.split(/(?<=[.!?…])\s+/).forEach(s=>{
+      s=s.trim().replace(/^[-–—•*\d.)\s]+/,'').replace(/[.]+$/,'');
+      if(!s)return;
+      if(s.length<=60){if(s.split(/\s+/).length>=2)cl.push(s);return}
+      s.split(/\s*[,;:–—]\s+/).forEach(c=>{c=c.trim().replace(/[.]+$/,'');if(c.split(/\s+/).length>=3&&c.length<=60)cl.push(c)});
+    });
+  });
+  cl=[...new Set(cl)];
+  if(cl.length>maxP){const st=cl.length/maxP;cl=Array.from({length:maxP},(_,i)=>cl[Math.floor(i*st)])}
+  const f={};
+  (raw.toLowerCase().match(/\p{L}{5,}/gu)||[]).forEach(w=>{if(!STOP.has(w))f[w]=(f[w]||0)+1});
+  const ws=Object.keys(f).sort((a,b)=>f[b]-f[a]||b.length-a.length).slice(0,maxW).map(w=>w[0].toUpperCase()+w.slice(1));
+  const out=cl.concat(ws);
+  return out.length?out:(raw.trim()?[raw.trim().slice(0,60)]:[]);
+}
+function extractAll(raw){
+  const people=raw.split(/^\s*-{3,}\s*$/m).filter(p=>p.trim());
+  const per=Math.max(2,Math.ceil(24/Math.max(1,people.length)));
+  return [...new Set(people.flatMap(p=>extract(p,per,Math.min(3,per))))];
+}
+// datos: seis preguntas con sus respuestas
+const samples=['Una gota a la vez\n---\nTodo fluye con calma','Las palabras también son agua','Escucha la corriente','Respira hondo','Nada detiene al río','Cada palabra es una gota'];
+const EMBED={names:['Decantar procesos humanos y procesos sintéticos','Lo extraño y lo no habitual','Lo emergente y su potencial','Ganancias y pérdidas','Superar las fricciones','Parametrizar lo propio'],items:[
+['un corte agencial que siempre deja algo fuera','condiciones humanas heredadas y activas','condiciones sintéticas diseñadas y activas','el agua es el medio del que los peces no son conscientes','ambas condiciones son altamente opacas','la memoria corporal, los gestos, los saberes situados','sesgos de los datos de entrenamiento','la tecnología permea la cotidianidad','las condiciones sintéticas cambian a altas velocidades','lo que sigue bajo la agencia del investigador','qué se delega y qué transformaciones produce','la curiosidad como condición humana central','la reflexión y la decisión siguen siendo humanas','una condiciona a la otra','Decantar','Opacidad','Memoria','Corporeidad','Algoritmo','Curiosidad','Agencia'],
+['la herramienta me devuelve mi propio pensamiento','no difracción, sino reflexión','lo mismo, devuelto como imagen','la agencia no es algo que se posee','la IA es un mundo extraño y ajeno','un agente más en una ecología de saberes','transformar relaciones visuales en palabras','no todo se traduce directamente','¿cómo mantener la trazabilidad del proceso?','conocimiento en la fricción entre inteligencias','asociaciones inesperadas y extrañamientos','una relación que no es simétrica','respuestas probabilísticas con apariencia de certeza','investigar junto a otras culturas y especies','Interinteligencia','Extrañamiento','Alteridad','Asimetría','Trazabilidad','Intra-acción'],
+['una respuesta que conserva la alteridad de la fuente','una versión embellecida de mi propio pensamiento','el sesgo también estaba en la literatura','qué expectativas participan en la representación','la serendipia se pierde: probabilidad, no azar','la fricción donde el aprendizaje es más provechoso','la IA como dispositivo de extrañamiento','generar no equivale a crear','la estandarización condiciona la imaginación','JARVIS, un laboratorio de cocreación humano-IA','prescindir de la IA cuando no es necesaria','tenencia responsable especulativa','repensar los regímenes de percepción','Emergencia','Serendipia','Anamorfosis','Estandarización','Cocreación','Criterio'],
+['se pierde la alteridad de la fuente','la herramienta cierra el campo que abría','se confunden su voz y la mía','velocidad para organizar grandes volúmenes','el riesgo de delegar el juicio','homogeneizar el lenguaje hacia un registro estándar','se pierde originalidad y comprensión profunda','una carrera sin sentido','andar a toda velocidad sin rumbo','culpabilidad y alivio','dependencia tecnológica y sesgos hegemónicos','impacto ambiental del agua y la energía','lo que la IA no aporta: emotividad y azar','un archivo que se fortalece con el proyecto','Velocidad','Pérdida','Homogeneización','Dependencia','Autonomía','Singularidad'],
+['las tensiones no se resuelven: se habitan','a mayor historial, menos autores nuevos','mi pensamiento parece más elaborado','la duda y el contraste como transparencia','una estética de lo funcional, joven y eficiente','la IA como dispositivo de normalización de saberes','lo que las comunidades saben de sí mismas','procesos opacos, fuera del control de los usuarios','costos económicos, cognitivos y en salud mental','metáforas complejas convertidas en literalidades','estandarizar la singularidad biocultural','decidir cuándo usar la IA y cuándo prescindir','el pastor y las ovejas','parametrizaciones situadas, soberanía creativa','Fricción','Hipótesis','Normalización','Opacidad','Trazabilidad','Soberanía'],
+['evidenciar los límites entre las IA','la industria de la IA es un monopolio','lo sublime como aquello que desborda toda medida','el pez y el medio emergen juntos','intra-activamente, no interactivamente','una puesta en acto, no una agencia que se posee','decidir qué no se le entrega a la IA','las comunidades deciden qué se comparte','criterios y protocolos situados','la IA no determina los límites de la exploración','otros regímenes de percepción: la anamorfosis','quién establece los parámetros de representación','la necesidad de una IA explicable','la curiosidad y la Experiencia como criterios','relación interespecie mediada por tecnologías','Parametrizar','Soberanía','Saberes','Territorio','Sublime','Explicabilidad']
+]};
+const EMBED_RAWS=EMBED.items.map(a=>a.join('\n'));
+let data={names:EMBED.names.slice(),raws:EMBED_RAWS.slice()};
+try{const s=JSON.parse(localStorage.getItem('cascada-v3')||'null');if(s&&s.names&&s.raws)data=s}catch(e){}
+let items=[],flow=-1,cur=0,hc=NEUTRAL,paused=false,W,H,surf,t=0,drops=[],threads=[],ripples=[],parts=[],dis=[],under=[];
+const $=id=>document.getElementById(id);
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function rebuild(){
+  items=data.raws.map((r,i)=>r===EMBED_RAWS[i]?EMBED.items[i]:extractAll(r));
+  const sel=$('flow');sel.innerHTML='';
+  const o=(v,tx)=>{const e=document.createElement('option');e.value=v;e.textContent=tx;sel.appendChild(e)};
+  o(-1,'Todas (se cruzan)');
+  data.names.forEach((n,i)=>o(i,(i+1)+'. '+(n||'Pregunta '+(i+1)).slice(0,40)));
+  sel.value=flow;caption();
+}
+function caption(){$('cap').textContent=flow<0?'':(data.names[flow]||'Pregunta '+(flow+1))}
+function pool(){
+  const p=[];
+  items.forEach((arr,q)=>{if(flow<0||flow===q)arr.forEach(tx=>p.push({tx,q}))});
+  return p.length?p:[{tx:'Aún no hay respuestas para esta pregunta',q:Math.max(0,flow)}];
+}
+const L=[{s:13,v:.45,a:.35},{s:17,v:.75,a:.6},{s:23,v:1.1,a:.85}];
+let P=[];
+function mk(init){
+  const l=L[Math.random()*3|0],it=P[Math.random()*P.length|0],k=it.tx.includes(' ')?1:1.4;
+  return{txt:it.tx,q:it.q,x:rnd(-40,W-80),y:init?rnd(-H,surf-30):rnd(-120,-20),
+    v:l.v*rnd(.85,1.15),size:l.s*k,a:l.a,ph:rnd(0,6.28),amp:rnd(2,6),hit:0};
+}
+function init(){
+  const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;
+  cv.width=W*d;cv.height=H*d;ctx.setTransform(d,0,0,d,0,0);
+  surf=H*.82;P=pool();
+  const n=Math.max(18,Math.min(70,W/22|0));
+  drops=Array.from({length:n},()=>mk(true));
+  threads=Array.from({length:Math.floor(W/6)},()=>({x:rnd(0,W),v:rnd(1.5,5),len:rnd(40,200),y:rnd(-200,surf),a:rnd(.03,.12),w:rnd(.6,1.6),q:flow<0?Math.random()*N|0:flow}));
+  ripples=[];parts=[];dis=[];under=[];
+}
+function bg(h){
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,`hsl(${h},55%,9%)`);g.addColorStop(.7,`hsl(${h},50%,17%)`);g.addColorStop(1,`hsl(${h},55%,12%)`);
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  for(const f of threads){
+    f.y+=f.v;if(f.y>surf+f.len){f.y=-f.len;f.x=rnd(0,W)}
+    const x=f.x+Math.sin(f.y*.01+f.x)*2,th=flow<0?HUES[f.q]:h;
+    const g2=ctx.createLinearGradient(0,f.y-f.len,0,f.y);
+    g2.addColorStop(0,`hsla(${th},80%,85%,0)`);g2.addColorStop(1,`hsla(${th},80%,88%,${f.a})`);
+    ctx.strokeStyle=g2;ctx.lineWidth=f.w;ctx.beginPath();ctx.moveTo(x,f.y-f.len);ctx.lineTo(x,Math.min(f.y,surf));ctx.stroke();
+  }
+}
+const CON=['y','como','entre','hacia','sin','donde','en','tras'];
+function remix(a){
+  const A=a.split(/\s+/),B=P[Math.random()*P.length|0].tx.split(/\s+/);
+  const h=A.slice(0,Math.max(1,Math.ceil(A.length/2))),tl=B.slice(Math.floor(B.length/2)).map((w,i)=>i?w:w.charAt(0).toLowerCase()+w.slice(1));
+  const mid=Math.random()<.6?[CON[Math.random()*CON.length|0]]:[];
+  const s=h.concat(mid,tl).slice(0,8).join(' ');
+  return s.charAt(0).toUpperCase()+s.slice(1);
+}
+function spawnUnder(d,h,delay){
+  let sz=Math.max(17,d.size*1.1);const tx=remix(d.txt);
+  const f=s=>`italic 400 ${s}px Georgia,"Times New Roman",serif`;
+  ctx.font=f(sz);let w=ctx.measureText(tx).width;
+  if(w>W-24){sz*=(W-24)/w;ctx.font=f(sz);w=ctx.measureText(tx).width}
+  const x=Math.max(12,Math.min(W-w-12,d.x)),y=rnd(surf+30,Math.max(surf+31,H-16));
+  under.push({ch:[...tx].map((c,i)=>({c,dx:ctx.measureText(tx.slice(0,i)).width})),x,y,font:ctx.font,h,q:d.q,age:-Math.round(delay)});
+}
+function mkDis(d,sx){
+  const font=ctx.font,h=HUES[d.q];
+  const ch=[...d.txt].map((c,i)=>({c,x:sx+ctx.measureText(d.txt.slice(0,i)).width,delay:i*2.4+rnd(0,2)}));
+  return{ch,y:d.y,font,h,age:0};
+}
+const waveY=x=>surf+Math.sin(x*.012+t*.03)*3+Math.sin(x*.035-t*.045)*1.8;
+function frame(){
+  requestAnimationFrame(frame);
+  if(paused)return;
+  t++;
+  const target=flow<0?NEUTRAL:HUES[flow];hc+=(target-hc)*.04;const h=hc;
+  bg(h);
+  for(const d of drops){
+    d.y+=d.v;
+    const hq=HUES[d.q],sx=d.x+Math.sin(d.y*.015+d.ph)*d.amp;
+    ctx.font=`italic 400 ${d.size}px Georgia,"Times New Roman",serif`;
+    const wd=ctx.measureText(d.txt).width,by=waveY(sx+wd/2),lim=by-d.size;
+    const a=d.a;
+    const tg=ctx.createLinearGradient(0,d.y-d.size*7,0,d.y);
+    tg.addColorStop(0,`hsla(${hq},80%,90%,0)`);tg.addColorStop(1,`hsla(${hq},80%,92%,${a*.22})`);
+    ctx.fillStyle=tg;ctx.fillRect(sx+wd/2-.6,d.y-d.size*7,1.2,d.size*7);
+    ctx.shadowColor=`hsla(${hq},95%,68%,${a*.8})`;ctx.shadowBlur=d.size*.55;
+    ctx.fillStyle=`hsla(${hq},70%,92%,${a})`;ctx.fillText(d.txt,sx,d.y);ctx.shadowBlur=0;
+    if(!d.hit&&d.y>by-d.size*.4){
+      d.hit=1;plink(d.size,sx/W,d.q);dis.push(mkDis(d,sx));ripples.push({x:sx+wd/2,y:by,r:6,a:.45,w:wd*.5,h:hq});
+      for(let i=0;i<Math.min(14,wd/9|0);i++)parts.push({x:sx+rnd(0,wd),y:by,vx:rnd(-.6,.6),vy:rnd(-2.2,-.6),a:.7,r:rnd(.6,1.5),h:hq});
+    }
+    if(d.hit)Object.assign(d,mk(false));
+  }
+  for(const D of dis){
+    D.age++;ctx.font=D.font;let alive=0;
+    for(let i=0;i<D.ch.length;i++){
+      const c=D.ch[i],a=D.age-c.delay;
+      if(a>=70)continue;alive=1;
+      if(c.c===' ')continue;
+      if(a<0){ctx.shadowBlur=0;ctx.fillStyle=`hsla(${D.h},70%,92%,.85)`;ctx.fillText(c.c,c.x,D.y);continue}
+      if(!c.sp){c.sp=1;parts.push({x:c.x,y:D.y-2,vx:rnd(-.5,.5),vy:rnd(-1.4,-.3),a:.6,r:rnd(.5,1.2),h:D.h})}
+      const p=a/70,al=(1-p)*.85;
+      ctx.shadowColor=`hsla(${D.h},95%,70%,${al})`;ctx.shadowBlur=2+p*10;
+      ctx.fillStyle=`hsla(${D.h},70%,92%,${al})`;
+      ctx.fillText(c.c,c.x+Math.sin(a*.15+i)*p*8,D.y+p*30);
+    }
+    ctx.shadowBlur=0;D.alive=alive;
+  }
+  dis=dis.filter(D=>D.alive);
+  parts=parts.filter(p=>p.a>.02);
+  for(const p of parts){p.x+=p.vx;p.y+=p.vy;p.vy+=.08;p.a-=.014;
+    ctx.fillStyle=`hsla(${p.h},80%,92%,${p.a})`;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,6.28);ctx.fill()}
+  const m=ctx.createLinearGradient(0,surf-70,0,surf+10);
+  m.addColorStop(0,`hsla(${h},60%,85%,0)`);m.addColorStop(1,`hsla(${h},60%,85%,.12)`);
+  ctx.fillStyle=m;ctx.fillRect(0,surf-70,W,80);
+  ctx.beginPath();ctx.moveTo(0,H);for(let x=0;x<=W;x+=5)ctx.lineTo(x,waveY(x));ctx.lineTo(W,H);ctx.closePath();
+  const g=ctx.createLinearGradient(0,surf-6,0,H);
+  g.addColorStop(0,`hsla(${h},60%,45%,.45)`);g.addColorStop(1,`hsla(${h},60%,8%,.95)`);
+  ctx.fillStyle=g;ctx.fill();
+  ctx.strokeStyle=`hsla(${h},90%,90%,.5)`;ctx.lineWidth=1;ctx.beginPath();
+  for(let x=0;x<=W;x+=5)x?ctx.lineTo(x,waveY(x)):ctx.moveTo(x,waveY(x));ctx.stroke();
+  for(const u of under){
+    u.age++;if(u.age<0)continue;
+    if(u.age===0)bubble(u.q);
+    const e=Math.min(1,u.age/110),f=Math.max(0,(u.age-330)/140),a=.85*e*(1-f);
+    ctx.font=u.font;ctx.shadowColor=`hsla(${u.h},90%,75%,${a})`;ctx.shadowBlur=(1-e)*12+f*16;
+    ctx.fillStyle=`hsla(${u.h},70%,90%,${a})`;
+    u.ch.forEach((c,i)=>{
+      const y=u.y+(1-e)*14+Math.sin(t*.05+i*.5)*(1.5+f*5)-f*10,x=u.x+c.dx+(i-u.ch.length/2)*f*1.2;
+      ctx.fillText(c.c,x,y);
+    });
+    ctx.shadowBlur=0;
+  }
+  under=under.filter(u=>u.age<470);
+  ripples=ripples.filter(r=>r.a>.01);
+  for(const r of ripples){
+    for(let k=0;k<3;k++){const rr=r.r-k*9;if(rr<2)continue;
+      ctx.strokeStyle=`hsla(${r.h},90%,92%,${r.a*(1-k*.3)})`;ctx.lineWidth=1;
+      ctx.beginPath();ctx.ellipse(r.x,r.y+6,rr+r.w*.3,(rr+r.w*.3)*.16,0,0,6.28);ctx.stroke()}
+    r.r+=.8;r.a*=.982;
+  }
+}
+// sonido: caudal de agua sintetizado + gotas que caen
+let AC=null,master=null,sndOn=false,lastPl=0;
+const NOTES=[523,587,659,784,880,1047];
+function startAudio(){
+  AC=new (window.AudioContext||window.webkitAudioContext)();
+  master=AC.createGain();master.gain.value=0;master.connect(AC.destination);
+  const len=AC.sampleRate*3,buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);
+  for(let i=0;i<len;i++)d[i]=Math.random()*2-1;
+  const src=AC.createBufferSource();src.buffer=buf;src.loop=true;
+  const lfo=AC.createOscillator(),lg=AC.createGain();lfo.frequency.value=.12;lg.gain.value=450;lfo.connect(lg);lfo.start();
+  [['lowpass',350,.7,.16],['bandpass',1400,.5,.06],['highpass',5000,.7,.015]].forEach(([ty,fr,q,vol],i)=>{
+    const f=AC.createBiquadFilter(),g=AC.createGain();f.type=ty;f.frequency.value=fr;f.Q.value=q;g.gain.value=vol;
+    if(i===1)lg.connect(f.frequency);
+    src.connect(f);f.connect(g);g.connect(master);
+  });
+  src.start();
+}
+function applyVol(){if(AC)master.gain.setTargetAtTime(sndOn&&!paused?.9:0,AC.currentTime,.3)}
+function plink(size,x,q){
+  if(!sndOn||!AC||paused)return;
+  const now=AC.currentTime;if(now-lastPl<.05||Math.random()<.25)return;lastPl=now;
+  const f=NOTES[q%6]*(Math.random()<.5?1:.5)*rnd(.99,1.01);
+  const o=AC.createOscillator(),g=AC.createGain();
+  o.type='sine';o.frequency.setValueAtTime(f,now);o.frequency.exponentialRampToValueAtTime(f*1.8,now+.07);
+  g.gain.setValueAtTime(0,now);g.gain.linearRampToValueAtTime(.14*(.4+size/30),now+.005);g.gain.exponentialRampToValueAtTime(.0001,now+.35);
+  o.connect(g);
+  if(AC.createStereoPanner){const p=AC.createStereoPanner();p.pan.value=Math.max(-1,Math.min(1,x*2-1))*.8;g.connect(p);p.connect(master)}else g.connect(master);
+  o.start(now);o.stop(now+.4);
+}
+function bubble(q){
+  if(!sndOn||!AC||paused)return;
+  const now=AC.currentTime,f=NOTES[q%6]/2,o=AC.createOscillator(),g=AC.createGain();
+  o.type='sine';o.frequency.setValueAtTime(f,now);o.frequency.exponentialRampToValueAtTime(f*1.6,now+.14);
+  g.gain.setValueAtTime(0,now);g.gain.linearRampToValueAtTime(.05,now+.02);g.gain.exponentialRampToValueAtTime(.0001,now+.5);
+  o.connect(g);g.connect(master);o.start(now);o.stop(now+.55);
+}
+$('snd').onclick=e=>{
+  if(!AC)startAudio();
+  AC.resume();sndOn=!sndOn;applyVol();
+  e.target.textContent=(sndOn?'🔊':'🔇')+' Sonido';
+};
+// panel de textos
+function saveCur(){data.names[cur]=$('qname').value.trim()||'Pregunta '+(cur+1);data.raws[cur]=$('txt').value}
+function showTab(i){
+  cur=i;$('qname').value=data.names[i];$('txt').value=data.raws[i];
+  [...$('tabs').children].forEach((b,j)=>b.classList.toggle('on',j===i));
+}
+for(let i=0;i<N;i++){
+  const b=document.createElement('button');b.textContent='P'+(i+1);
+  b.style.borderColor='hsl('+HUES[i]+',80%,70%)';
+  b.onclick=()=>{saveCur();showTab(i)};$('tabs').appendChild(b);
+}
+$('edit').onclick=()=>{showTab(cur);$('panel').classList.add('open')};
+$('copyall').onclick=e=>{
+  saveCur();
+  const tx=data.names.map((n,i)=>'PREGUNTA '+(i+1)+': '+n+'\n'+data.raws[i]).join('\n\n=====\n\n');
+  const done=()=>{e.target.textContent='¡Copiado!';setTimeout(()=>e.target.textContent='Copiar todo',1500)};
+  const fb=()=>{const ta=document.createElement('textarea');ta.value=tx;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');done()}catch(_){}ta.remove()};
+  try{navigator.clipboard.writeText(tx).then(done,fb)}catch(_){fb()}
+};
+(async()=>{try{const u=await claude.use('user');if(u&&await u.isOwner())$('edit').hidden=false}catch(e){}})();
+$('close').onclick=()=>$('panel').classList.remove('open');
+$('apply').onclick=()=>{
+  saveCur();try{localStorage.setItem('cascada-v3',JSON.stringify(data))}catch(e){}
+  rebuild();init();$('panel').classList.remove('open');
+};
+$('flow').onchange=e=>{flow=+e.target.value;caption();init()};
+$('pause').onclick=e=>{paused=!paused;e.target.textContent=paused?'Seguir':'Pausa';applyVol()};
+addEventListener('resize',init);
+rebuild();init();frame();
+</script>
+</body>
+</html>
